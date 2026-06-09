@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Carousel · Ruler Dot Indicator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #e8e8e8;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 32px 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .device {
+      width: 375px;
+      background: #fff;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.15);
+      min-height: 500px;
+    }
+
+    /* ── Carousel ── */
+    .carousel-area { padding-top: 24px; }
+
+    .carousel-frame {
+      height: 280px;
+      overflow: hidden;
+      position: relative;
+      touch-action: pan-y;
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .carousel-frame.grabbing { cursor: grabbing; }
+
+    .carousel-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      position: absolute;
+      top: 0;
+      left: 16px;
+      height: 100%;
+      will-change: transform;
+    }
+
+    .slide {
+      flex-shrink: 0;
+      width: 280px;
+      height: 280px;
+      background: #d9d9d9;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 56px;
+      color: #b0b0b0;
+      font-weight: 700;
+    }
+
+    /* ── Ruler Dot Indicator ── */
+    .ind-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 30px;
+      margin-top: 8px;
+    }
+
+    .ind-clip {
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+
+    .ind-strip {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-shrink: 0;
+      transition: transform 150ms cubic-bezier(0, 0, 0.2, 1);
+    }
+
+    .dot-slot {
+      width: 6px;
+      height: 6px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .dot-inner {
+      border-radius: 9999px;
+      background-color: #ccc;
+      width: 6px;
+      height: 6px;
+      transition:
+        width  150ms cubic-bezier(0, 0, 0.2, 1),
+        height 150ms cubic-bezier(0, 0, 0.2, 1),
+        background-color 150ms cubic-bezier(0, 0, 0.2, 1);
+    }
+
+    /* ── Reset Button ── */
+    .reset-wrap {
+      padding: 20px 16px 24px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: opacity 200ms ease-out, transform 200ms ease-out;
+    }
+    .reset-wrap.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    .reset-btn {
+      width: 100%;
+      padding: 16px;
+      background: #1f1f1f;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      cursor: pointer;
+    }
+    .reset-btn:active { opacity: .75; }
+
+    .counter {
+      text-align: center;
+      font-size: 11px;
+      color: #aaa;
+      padding: 0 0 16px;
+    }
+  </style>
+</head>
+<body>
+<div class="device">
+  <div class="carousel-area">
+
+    <div class="carousel-frame" id="carouselFrame">
+      <div class="carousel-wrapper" id="wrapper"></div>
+    </div>
+
+    <!-- Ruler Dot Indicator -->
+    <div class="ind-wrap">
+      <div class="ind-clip" id="indClip">
+        <div class="ind-strip" id="indStrip"></div>
+      </div>
+    </div>
+
+    <div class="reset-wrap" id="resetWrap">
+      <button class="reset-btn" id="resetBtn">처음으로 돌아가기</button>
+    </div>
+
+    <p class="counter" id="counter"></p>
+  </div>
+</div>
+
+<script>
+// ── Config ──────────────────────────────────────────────
+const TOTAL      = 6;
+const SLIDE_W    = 280;
+const GAP        = 12;
+const PAD_L      = 16;
+const PAD_R      = 16;
+const CONT_W     = 375;
+const STEP       = SLIDE_W + GAP; // 292px
+
+const MAX_DOTS   = 5;
+const DOT_MAX    = 6;   // max dot size (px)
+const DOT_SMALL  = 4;   // edge dot size (px)
+const DOT_GAP    = 6;   // gap between dot slots
+const SLOT_STEP  = DOT_MAX + DOT_GAP; // 12px per slot
+
+const CLIP_W  = MAX_DOTS * DOT_MAX + (MAX_DOTS - 1) * DOT_GAP; // 54px
+const STRIP_W = TOTAL * DOT_MAX + (TOTAL - 1) * DOT_GAP;       // 66px
+
+const MAX_SCROLL = PAD_L + (TOTAL * SLIDE_W + (TOTAL - 1) * GAP) + PAD_R - CONT_W; // 1397
+
+const DRAG_TH = 40;
+
+// ── Elements ────────────────────────────────────────────
+const frame     = document.getElementById('carouselFrame');
+const wrapper   = document.getElementById('wrapper');
+const indClip   = document.getElementById('indClip');
+const indStrip  = document.getElementById('indStrip');
+const resetWrap = document.getElementById('resetWrap');
+const resetBtn  = document.getElementById('resetBtn');
+const counter   = document.getElementById('counter');
+
+// ── State ────────────────────────────────────────────────
+let currentIndex = 0;
+let isDragging = false, startX = 0, liveX = 0;
+
+// ── Build slides ─────────────────────────────────────────
+wrapper.innerHTML = Array.from({ length: TOTAL }, (_, i) =>
+  `<div class="slide">${i + 1}</div>`
+).join('');
+
+// ── Build dot strip ──────────────────────────────────────
+if (TOTAL <= MAX_DOTS) {
+  indClip.style.width = (TOTAL * DOT_MAX + (TOTAL - 1) * DOT_GAP) + 'px';
+} else {
+  indClip.style.width = CLIP_W + 'px';
+}
+
+indStrip.innerHTML = Array.from({ length: TOTAL }, () =>
+  `<div class="dot-slot"><div class="dot-inner"></div></div>`
+).join('');
+
+const dotInners = Array.from(indStrip.querySelectorAll('.dot-inner'));
+
+// ── Window logic ─────────────────────────────────────────
+function getWinStart(active) {
+  if (TOTAL <= MAX_DOTS) return 0;
+  const half = Math.floor(MAX_DOTS / 2); // 2
+  return Math.max(0, Math.min(active - half, TOTAL - MAX_DOTS));
+}
+
+// ── Update dots ──────────────────────────────────────────
+function updateDots(active, animate) {
+  const winStart = getWinStart(active);
+
+  indStrip.style.transition = animate
+    ? 'transform 150ms cubic-bezier(0, 0, 0.2, 1)'
+    : 'none';
+  indStrip.style.transform = `translateX(${-winStart * SLOT_STEP}px)`;
+
+  dotInners.forEach((dot, i) => {
+    const posInWin  = i - winStart;
+    const inWindow  = posInWin >= 0 && posInWin < MAX_DOTS;
+    const isActive  = i === active;
+    const isEdge    = inWindow && (posInWin === 0 || posInWin === MAX_DOTS - 1);
+
+    const size = isActive ? DOT_MAX : (isEdge || !inWindow ? DOT_SMALL : DOT_MAX);
+
+    dot.style.transition = animate
+      ? 'width 150ms cubic-bezier(0,0,0.2,1), height 150ms cubic-bezier(0,0,0.2,1), background-color 150ms cubic-bezier(0,0,0.2,1)'
+      : 'none';
+    dot.style.width  = size + 'px';
+    dot.style.height = size + 'px';
+    dot.style.backgroundColor = isActive ? '#1f1f1f' : '#ccc';
+  });
+}
+
+// ── Carousel snap ─────────────────────────────────────────
+function snapTx(i) {
+  return -Math.min(i * STEP, MAX_SCROLL);
+}
+
+function goTo(i, animate = true) {
+  currentIndex = Math.max(0, Math.min(i, TOTAL - 1));
+
+  wrapper.style.transition = animate
+    ? 'transform 150ms cubic-bezier(0, 0, 0.2, 1)'
+    : 'none';
+  wrapper.style.transform = `translateX(${snapTx(currentIndex)}px)`;
+
+  updateDots(currentIndex, animate);
+  resetWrap.classList.toggle('visible', currentIndex === TOTAL - 1);
+  counter.textContent = `${currentIndex + 1} / ${TOTAL}`;
+}
+
+// ── Drag / Swipe ──────────────────────────────────────────
+function onStart(x) {
+  isDragging = true; startX = liveX = x;
+  frame.classList.add('grabbing');
+  wrapper.style.transition = 'none';
+}
+function onMove(x) {
+  if (!isDragging) return;
+  liveX = x;
+  const d = x - startX, b = snapTx(currentIndex);
+  let tx = b + d;
+  if (tx > 0)           tx *= 0.25;
+  if (tx < -MAX_SCROLL) tx = -MAX_SCROLL + (tx + MAX_SCROLL) * 0.25;
+  wrapper.style.transform = `translateX(${tx}px)`;
+}
+function onEnd() {
+  if (!isDragging) return;
+  isDragging = false;
+  frame.classList.remove('grabbing');
+  const d = liveX - startX;
+  if (Math.abs(d) >= DRAG_TH) goTo(d < 0 ? currentIndex + 1 : currentIndex - 1);
+  else goTo(currentIndex);
+}
+
+frame.addEventListener('touchstart',  e => onStart(e.touches[0].clientX), { passive: true });
+frame.addEventListener('touchmove',   e => onMove(e.touches[0].clientX),  { passive: true });
+frame.addEventListener('touchend',    () => onEnd());
+frame.addEventListener('touchcancel', () => onEnd());
+frame.addEventListener('mousedown',   e => { e.preventDefault(); onStart(e.clientX); });
+document.addEventListener('mousemove', e => { if (isDragging) onMove(e.clientX); });
+document.addEventListener('mouseup',   () => onEnd());
+resetBtn.addEventListener('click',     () => goTo(0));
+
+// ── Init ──────────────────────────────────────────────────
+goTo(0, false);
+</script>
+</body>
+</html>
